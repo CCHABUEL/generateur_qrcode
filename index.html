@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Générateur de QR Code Runique</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        :root {
+            --primary: #d4af37; /* Couleur or pour rappeler le cadre */
+            --bg: #1a1a1a;
+            --text: #f0f0f0;
+            --panel: #2a2a2a;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+
+        h1 { color: var(--primary); margin-bottom: 30px; }
+
+        .container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 30px;
+            justify-content: center;
+            width: 100%;
+            max-width: 1200px;
+        }
+
+        .controls {
+            flex: 1;
+            min-width: 300px;
+            background: var(--panel);
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        .preview-area {
+            flex: 1;
+            min-width: 300px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: #333;
+            border-radius: 10px;
+            padding: 20px;
+            /* Motif damier pour voir la transparence */
+            background-image: linear-gradient(45deg, #444 25%, transparent 25%), linear-gradient(-45deg, #444 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #444 75%), linear-gradient(-45deg, transparent 75%, #444 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+
+        canvas {
+            max-width: 100%;
+            height: auto;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        .input-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; font-weight: bold; }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px;
+            border-radius: 5px;
+            border: 1px solid #555;
+            background: #333;
+            color: white;
+            box-sizing: border-box;
+        }
+
+        input[type="range"] { width: 100%; cursor: pointer; }
+
+        button {
+            background-color: var(--primary);
+            color: #000;
+            border: none;
+            padding: 15px 30px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 5px;
+            cursor: pointer;
+            width: 100%;
+            transition: transform 0.1s;
+        }
+
+        button:hover { filter: brightness(1.1); }
+        button:active { transform: scale(0.98); }
+
+        #qrcode-hidden { display: none; } /* On cache le générateur brut */
+    </style>
+</head>
+<body>
+
+    <h1>Générateur de Codex QR</h1>
+
+    <div class="container">
+        <div class="controls">
+            <div class="input-group">
+                <label>1. Importer le cadre (Image)</label>
+                <input type="file" id="fileInput" accept="image/*">
+            </div>
+
+            <div class="input-group">
+                <label>2. URL de destination</label>
+                <input type="text" id="urlInput" placeholder="https://www.lentre-mondes.com..." value="https://www.lentre-mondes.com/le-codex/">
+            </div>
+
+            <div class="input-group">
+                <button onclick="generateComposite()">Générer / Mettre à jour</button>
+            </div>
+
+            <hr style="border-color: #555; margin: 20px 0;">
+
+            <div class="input-group">
+                <label>Taille du QR Code : <span id="sizeVal">55</span>%</label>
+                <input type="range" id="sizeSlider" min="10" max="100" value="55" oninput="updateCanvas()">
+            </div>
+
+            <div class="input-group">
+                <label>Position Horizontale (X)</label>
+                <input type="range" id="xSlider" min="-100" max="100" value="0" oninput="updateCanvas()">
+            </div>
+
+            <div class="input-group">
+                <label>Position Verticale (Y)</label>
+                <input type="range" id="ySlider" min="-100" max="100" value="0" oninput="updateCanvas()">
+            </div>
+
+            <div class="input-group">
+                <button onclick="downloadImage()" style="background-color: #4CAF50; color: white;">Télécharger PNG</button>
+            </div>
+        </div>
+
+        <div class="preview-area">
+            <canvas id="mainCanvas"></canvas>
+            <p style="color: #aaa; font-size: 0.9em; margin-top: 10px;">Aperçu du résultat</p>
+        </div>
+    </div>
+
+    <div id="qrcode-hidden"></div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const urlInput = document.getElementById('urlInput');
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d');
+        const qrHiddenDiv = document.getElementById('qrcode-hidden');
+        
+        // Variables d'état
+        let frameImg = new Image();
+        let qrImg = new Image();
+        let isFrameLoaded = false;
+        let isQrLoaded = false;
+
+        // 1. Chargement de l'image cadre
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                frameImg.onload = function() {
+                    canvas.width = frameImg.width;
+                    canvas.height = frameImg.height;
+                    isFrameLoaded = true;
+                    generateComposite(); // Regénérer dès qu'on change l'image
+                }
+                frameImg.src = event.target.result;
+            }
+            reader.readAsDataURL(file);
+        });
+
+        // 2. Génération du QR Code
+        function generateComposite() {
+            const url = urlInput.value;
+            if (!url) return alert("Veuillez entrer une URL");
+
+            // Nettoyer l'ancien QR
+            qrHiddenDiv.innerHTML = "";
+
+            // Créer le nouveau QR code
+            new QRCode(qrHiddenDiv, {
+                text: url,
+                width: 1000, // On génère en haute def
+                height: 1000,
+                colorDark : "#000000",
+                colorLight : "#ffffff",
+                correctLevel : QRCode.CorrectLevel.H
+            });
+
+            // Attendre un court instant que la librairie génère l'image b64
+            setTimeout(() => {
+                const generatedQrImg = qrHiddenDiv.querySelector('img');
+                if(generatedQrImg) {
+                    qrImg.onload = function() {
+                        isQrLoaded = true;
+                        updateCanvas();
+                    }
+                    qrImg.src = generatedQrImg.src;
+                }
+            }, 100);
+        }
+
+        // 3. Dessiner sur le Canvas (Composition)
+        function updateCanvas() {
+            if (!isFrameLoaded) return; // On a besoin du cadre minimum
+
+            // Nettoyer le canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Dessiner le Cadre
+            ctx.drawImage(frameImg, 0, 0);
+
+            if (isQrLoaded) {
+                // Récupérer les valeurs des sliders
+                const sizePercent = document.getElementById('sizeSlider').value;
+                const offsetX = parseInt(document.getElementById('xSlider').value);
+                const offsetY = parseInt(document.getElementById('ySlider').value);
+                
+                document.getElementById('sizeVal').innerText = sizePercent;
+
+                // Calculs de taille
+                // On se base sur la largeur du cadre pour définir la taille du QR
+                const qrSize = (canvas.width * (sizePercent / 100));
+                
+                // Calculs de position (Centré par défaut + offset)
+                // L'offset est relatif à la taille du canvas pour être responsive
+                const posX = ((canvas.width - qrSize) / 2) + (offsetX * 2);
+                const posY = ((canvas.height - qrSize) / 2) + (offsetY * 2);
+
+                // 2. Dessiner le QR Code par dessus
+                ctx.drawImage(qrImg, posX, posY, qrSize, qrSize);
+            }
+        }
+
+        // 4. Téléchargement
+        function downloadImage() {
+            if (!isFrameLoaded) return alert("Veuillez d'abord charger un cadre.");
+            
+            const link = document.createElement('a');
+            link.download = 'QR_Code_Cadre.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+    </script>
+</body>
+</html>
